@@ -22,7 +22,7 @@ padding:9px 12px;background:#111827;color:#fff;font:700 13px system-ui;border-ra
  text-shadow:0 3px 0 #0a1a66,0 0 12px #0a1a6688;box-shadow:0 6px 16px #0006;transform:skewX(-6deg);}
 .lu-ribbon span{display:inline-block;transform:skewX(6deg)}
 .lu-mode{display:flex;gap:7px;margin-bottom:10px}
-.lu-mode button{flex:1;border:0;border-radius:12px;padding:10px 4px;font:800 13px system-ui;background:#ffffff22;color:#e6ebff;border:1px solid #ffffff30;cursor:pointer}
+.lu-mode button{flex:1;border:0;border-radius:12px;padding:9px 2px;min-width:0;line-height:1.15;font:800 12px system-ui;background:#ffffff22;color:#e6ebff;border:1px solid #ffffff30;cursor:pointer}
 .lu-mode button.on{background:#ffd21f;color:#3a2a00;border-color:#ffd21f;box-shadow:0 3px 0 #b78900}
 .lu-mode .lu-new{flex:0 0 46px;font-size:18px}
 
@@ -70,6 +70,7 @@ padding:9px 12px;background:#111827;color:#fff;font:700 13px system-ui;border-ra
   <button id="m2" class="on">2 Players</button>
   <button id="m4">4 Players</button>
   <button id="mc">🤖 vs Computer</button>
+  <button id="mo">🌐 Online</button>
   <button class="lu-new" id="mNew" title="New game">↻</button>
  </div>
  <div class="lu-row" id="rowTop"></div>
@@ -82,6 +83,7 @@ padding:9px 12px;background:#111827;color:#fff;font:700 13px system-ui;border-ra
 <div class="overlay" id="win"><div class="modal"><div class="emoji">🏆</div><h2 id="winTitle">Red wins!</h2><p>All four pawns reached home.</p><button id="winBtn">Play Again</button></div></div>
 
 <script src="sjo-core.js"></script>
+<script src="sjo-online.js"></script>
 <script>
 (function(){
 'use strict';
@@ -106,19 +108,22 @@ const isSafe=i=>i%13===0||i%13===8;
 const START=k=>13*k;
 
 /* ---------- state ---------- */
-let mode='2';                 // '2' | '4' | 'cpu'
+let mode='2';                 // '2' | '4' | 'cpu' | 'online'
 let act=[0,2],cpu=-1;         // active player ids, cpu player id
 let ti=0,turn=0,dice=0,busy=false,over=false,rolls=0,tokens=[];
 let tokEls=[];
+let sess=null,online=false,me=0,seq=0,games=0,peerOff=false;   // online: me = my player id (0 Red host / 2 Yellow guest)
 
 function setMode(m){
-  mode=m;
+  if(sess&&m!=='online'){sess=null;SJOOnline.leave(true)}
+  mode=m;online=m==='online';
   act=m==='4'?[0,1,2,3]:[0,2];
   cpu=m==='cpu'?2:-1;
-  ['2','4','cpu'].forEach(x=>$({'2':'m2','4':'m4','cpu':'mc'}[x]).classList.toggle('on',x===m));
-  newGame();
+  if(!online){me=0;peerOff=false}
+  ['2','4','cpu','online'].forEach(x=>$({'2':'m2','4':'m4','cpu':'mc','online':'mo'}[x]).classList.toggle('on',x===m));
+  newGame(true);
 }
-function pname(p){return mode==='cpu'?(p===0?'You':'CPU'):NAMES[p]}
+function pname(p){return online?(p===me?'You':'Friend'):mode==='cpu'?(p===0?'You':'CPU'):NAMES[p]}
 
 /* ---------- drawing ---------- */
 function el(tag,attrs,parent){const e=document.createElementNS(NS,tag);for(const k in attrs)e.setAttribute(k,attrs[k]);parent&&parent.appendChild(e);return e}
@@ -196,7 +201,7 @@ function layoutTokens(){
       }
       const g=tokEls[p][t];
       g.style.transform='translate('+(c.x+dx)+'px,'+(c.y+dy-.12)+'px) scale('+sc+')';
-      g.classList.toggle('can',!over&&!busy&&dice>0&&p===turnPlayer()&&!isCpu(p)&&movable.includes(t));
+      g.classList.toggle('can',!over&&!busy&&dice>0&&p===turnPlayer()&&!isCpu(p)&&!isRemote(p)&&movable.includes(t));
       g.parentNode.appendChild(g);                 // keep later tokens on top
     });
   }
@@ -220,7 +225,7 @@ function buildPanels(){
   $('rowTop').innerHTML='';$('rowBot').innerHTML='';
   $('rowTop').append(mk(0,false),mk(1,true));
   $('rowBot').append(mk(3,false),mk(2,true));
-  [0,1,2,3].forEach(p=>$('db'+p).addEventListener('click',()=>{if(p===turnPlayer()&&!isCpu(p))roll()}));
+  [0,1,2,3].forEach(p=>$('db'+p).addEventListener('click',()=>{if(p===turnPlayer()&&!isCpu(p)&&!isRemote(p))roll()}));
 }
 function updatePanels(shown){
   for(let p=0;p<4;p++){
@@ -229,8 +234,8 @@ function updatePanels(shown){
     const on=!over&&p===turnPlayer();
     pn.classList.toggle('on',on);
     if(on){
-      db.innerHTML=dice>0?pips(dice):(isCpu(p)?'<span class="lu-hint">CPU</span>':'<span class="lu-hint">ROLL</span>');
-      db.classList.toggle('dis',busy||dice>0||isCpu(p));
+      db.innerHTML=dice>0?pips(dice):(isCpu(p)?'<span class="lu-hint">CPU</span>':isRemote(p)?'<span class="lu-hint">WAIT</span>':'<span class="lu-hint">ROLL</span>');
+      db.classList.toggle('dis',busy||dice>0||isCpu(p)||isRemote(p));
     }else db.innerHTML='';
   }
 }
@@ -242,6 +247,7 @@ function setStats(){
 /* ---------- rules ---------- */
 const turnPlayer=()=>act[ti];
 const isCpu=p=>p===cpu;
+const isRemote=p=>online&&p!==me;
 function movables(){
   const p=turnPlayer(),out=[];
   if(p===undefined||!dice)return out;
@@ -249,21 +255,24 @@ function movables(){
   return out;
 }
 function msg(t){$('msg').textContent=t}
-function newGame(){
-  ti=0;turn=0;dice=0;busy=false;over=false;rolls=0;
+function newGame(fromRemote){
+  ti=online?games%2:0;turn=0;dice=0;busy=false;over=false;rolls=0;seq=0;
   tokens=Array.from({length:4},()=>Array(4).fill(-1));
   $('win').style.display='none';
   drawBoard();buildPanels();buildTokens();updatePanels();setStats();
-  msg(pname(turnPlayer())+(mode==='cpu'?' start. Roll a 6 to bring a pawn out.':' starts. Roll a 6 to bring a pawn out.'));
+  msg(online?(turnPlayer()===me?'You start.':'Friend starts.')+' Roll a 6 to bring a pawn out.':pname(turnPlayer())+(mode==='cpu'?' start. Roll a 6 to bring a pawn out.':' starts. Roll a 6 to bring a pawn out.'));
   maybeCpu();
+  if(online&&sess&&fromRemote!==true)sess.send('new',{});
 }
-async function roll(){
+async function roll(forced){
   if(busy||over||dice)return;
   busy=true;
   const p=turnPlayer(),db=$('db'+p);
+  const val=forced||1+Math.floor(Math.random()*6);
+  if(online&&sess&&!forced)sess.send('roll',{v:val});
   db.classList.remove('rolling');void db.offsetWidth;db.classList.add('rolling');
   for(let i=0;i<5;i++){db.innerHTML=pips(1+Math.floor(Math.random()*6));await sleep(70)}
-  dice=1+Math.floor(Math.random()*6);rolls++;
+  dice=val;rolls++;seq++;
   const mv=movables();
   busy=false;updatePanels();setStats();layoutTokens();
   if(!mv.length){
@@ -271,15 +280,17 @@ async function roll(){
     await sleep(900);dice=0;nextTurn();return;
   }
   if(isCpu(p)){await sleep(550);cpuPick(mv);return}
-  if(mv.length===1){msg(pname(p)+' rolled '+dice+'.');await sleep(350);doMove(p,mv[0]);return}
+  if(isRemote(p)){msg(pname(p)+' rolled '+dice+'.');return}
+  if(mv.length===1){msg(pname(p)+' rolled '+dice+'.');await sleep(350);if(!busy&&dice&&!over)doMove(p,mv[0]);return}
   msg(pname(p)+' rolled '+dice+' — tap a glowing pawn.');
 }
 function humanPick(p,t){
-  if(busy||over||!dice||p!==turnPlayer()||isCpu(p))return;
+  if(busy||over||!dice||p!==turnPlayer()||isCpu(p)||isRemote(p))return;
   if(!movables().includes(t))return;
   doMove(p,t);
 }
-async function doMove(p,t){
+async function doMove(p,t,fromRemote){
+  if(online&&sess&&!fromRemote)sess.send('move',{tok:t});
   busy=true;layoutTokens();
   const d=dice;let q=tokens[p][t];
   if(q<0){tokens[p][t]=0;layoutTokens();await sleep(260)}
@@ -296,14 +307,14 @@ async function doMove(p,t){
   }
   if(captured){extra=true;msg('💥 '+pname(p)+' captured a pawn!')}
   if(q===56){extra=true;msg('🏠 '+pname(p)+' got a pawn home!')}
-  dice=0;busy=false;layoutTokens();updatePanels();setStats();
+  dice=0;busy=false;seq++;layoutTokens();updatePanels();setStats();
   if(tokens[p].every(x=>x===56)){finish(p);return}
   if(extra){if(!captured&&q!==56)msg('🎉 '+pname(p)+' rolled a 6 — roll again!');await sleep(500);afterTurn();return}
   nextTurn();
 }
 function nextTurn(){
   dice=0;ti=(ti+1)%act.length;updatePanels();layoutTokens();
-  {const q=turnPlayer();msg(mode==='cpu'?(q===0?'Your turn — tap the dice.':'CPU is thinking…'):pname(q)+"'s turn — tap the dice.")}
+  {const q=turnPlayer();msg(online?(q===me?'Your turn — tap the dice.':'Friend’s turn…'):mode==='cpu'?(q===0?'Your turn — tap the dice.':'CPU is thinking…'):pname(q)+"'s turn — tap the dice.")}
   maybeCpu();
 }
 function afterTurn(){updatePanels();layoutTokens();maybeCpu()}
@@ -330,15 +341,38 @@ function cpuPick(mv){
 }
 function finish(p){
   over=true;updatePanels();layoutTokens();
-  const you=p===0;
-  $('winTitle').textContent=(mode==='cpu'?(p===0?'You win!':'Computer wins!'):NAMES[p]+' wins!');
+  const you=online?p===me:p===0;
+  if(online)games++;
+  $('winTitle').textContent=(online?(you?'You win!':'Friend wins!'):mode==='cpu'?(p===0?'You win!':'Computer wins!'):NAMES[p]+' wins!');
   setTimeout(()=>{$('win').style.display='flex'},450);
   try{window.SJO.record(you?'win':'loss',1000+Math.max(0,300-rolls),{mode,rolls,winner:p});
       window.SJOGamesV9&&window.SJOGamesV9.record&&window.SJOGamesV9.record('Ludo',you?'win':'loss',1000)}catch(e){}
 }
 
 $('m2').onclick=()=>setMode('2');$('m4').onclick=()=>setMode('4');$('mc').onclick=()=>setMode('cpu');
-$('mNew').onclick=newGame;$('winBtn').onclick=newGame;
+$('mo').onclick=()=>goOnline();
+$('mNew').onclick=()=>newGame();$('winBtn').onclick=()=>newGame();
+
+/* ---------- 2-player online (Supabase Realtime room) ---------- */
+function goOnline(code){
+  if(sess)return;
+  if(!window.SJOOnline){alert('Online module not loaded. Please reload the page.');return}
+  SJOOnline.start({game:'ludo',title:'Ludo',joinCode:code,
+    onReady(s){sess=s;me=s.role===0?0:2;games=0;peerOff=false;setMode('online')},
+    async onMessage(t,d){
+      if(t==='roll'){let n=0;while(busy&&n++<200)await sleep(50);const v=d&&d.v|0;if(over||dice||!isRemote(turnPlayer())||v<1||v>6)return;await roll(v)}
+      else if(t==='move'){let n=0;while(busy&&n++<200)await sleep(50);const tk=d&&d.tok|0;if(over||!dice||!isRemote(turnPlayer())||!movables().includes(tk))return;await doMove(turnPlayer(),tk,true)}
+      else if(t==='new'){$('win').style.display='none';newGame(true)}
+    },
+    onPeerLeft(){peerOff=true;msg('Friend disconnected — waiting for them to come back…')},
+    onPeerBack(){peerOff=false;msg('Friend is back.')},
+    getSnap:()=>({seq,tokens,ti,dice,rolls,over,games}),
+    getSeq:()=>seq,
+    applySnap(x){tokens=x.tokens.map(r=>r.slice());ti=x.ti;dice=x.dice;rolls=x.rolls;over=!!x.over;seq=x.seq;games=x.games||0;busy=false;layoutTokens();updatePanels();setStats()},
+    onClose(){sess=null;setMode('2')}
+  });
+}
+window.sjoOnlineBoot=goOnline;
 setMode('2');
 })();
 </script>

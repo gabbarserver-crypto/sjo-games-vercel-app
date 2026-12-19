@@ -56,8 +56,9 @@ padding:9px 12px;background:#111827;color:#fff;font:700 13px system-ui;border-ra
 <header><div class="brand"><div class="logo">🐍</div><div><h1>SJO Snake &amp; Ladder</h1><div class="sub">Climb • Slide • Reach 100</div></div></div><button class="icon" onclick="newGame()" title="New game">↻</button></header>
 <section class="hero">
 <div class="top"><div><div class="eyebrow">Classic board game</div><h2>Race to square 100</h2></div><div class="turn" id="turn">You</div></div>
-<div class="stats"><div class="stat"><b id="posYou">0</b><span>YOU</span></div><div class="stat"><b id="rolls">0</b><span>ROLLS</span></div><div class="stat"><b id="posCom">0</b><span>COMPUTER</span></div></div>
+<div class="stats"><div class="stat"><b id="posYou">0</b><span id="lblYou">YOU</span></div><div class="stat"><b id="rolls">0</b><span>ROLLS</span></div><div class="stat"><b id="posCom">0</b><span id="lblCom">COMPUTER</span></div></div>
 </section>
+<button type="button" class="sjoo-btn" id="onBtn" onclick="goOnline()">🌐 Play with a friend online</button>
 <section class="panel">
 <div id="slBoard"></div>
 <div class="bar">
@@ -72,11 +73,13 @@ padding:9px 12px;background:#111827;color:#fff;font:700 13px system-ui;border-ra
 <div class="overlay" id="win"><div class="modal"><div class="emoji" id="winEmoji">🏆</div><h2 id="winTitle">You win!</h2><p id="winText"></p><button onclick="newGame()">Play Again</button></div></div>
 
 <script src="sjo-core.js"></script>
+<script src="sjo-online.js"></script>
 <script>
 const LADDERS={4:25,9:31,20:41,28:84,40:59,51:67,63:81,71:91};
 const SNAKES={17:7,54:34,62:19,64:60,87:24,93:73,95:75,98:79};
 const FACES=['','⚀','⚁','⚂','⚃','⚄','⚅'];
 let pos,turn,rolls,busy,over,pawns=[];
+let sess=null,online=false,me=0,seq=0,games=0,peerOff=false;
 const $=id=>document.getElementById(id);
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 
@@ -154,25 +157,31 @@ function place(i,animate=true){
 }
 function placeAll(){place(0);place(1);}
 function msg(t){$('message').textContent=t}
+function nm(i){return online?(i===me?'You':'Friend'):(i===0?'You':'Com')}
 function ui(){
   $('posYou').textContent=pos[0];$('posCom').textContent=pos[1];$('rolls').textContent=rolls;
-  $('turn').textContent=over?'Over':(turn===0?'You':'Com');
+  $('turn').textContent=over?'Over':nm(turn);
+  $('sideYou').firstChild.nodeValue=nm(0);$('sideCom').firstChild.nodeValue=nm(1);
+  $('lblYou').textContent=online?(me===0?'YOU':'FRIEND'):'YOU';$('lblCom').textContent=online?(me===1?'YOU':'FRIEND'):'COMPUTER';
   $('sideYou').classList.toggle('on',turn===0&&!over);$('sideCom').classList.toggle('on',turn===1&&!over);
   pawns.forEach((p,i)=>p.classList.toggle('active',i===turn&&!over));
-  $('dice').disabled=busy||over||turn!==0;
+  $('dice').disabled=busy||over||turn!==me;
 }
-function newGame(){
-  pos=[0,0];turn=0;rolls=0;busy=false;over=false;
+function newGame(fromRemote){
+  pos=[0,0];turn=online?games%2:0;rolls=0;busy=false;over=false;seq=0;
   $('win').style.display='none';$('dice').textContent='🎲';
-  buildBoard();placeAll();ui();msg('Tap the dice to start.');
+  buildBoard();placeAll();ui();
+  msg(online?(turn===me?'Your turn — tap the dice.':'Friend starts — waiting for their roll…'):'Tap the dice to start.');
+  if(online&&sess&&fromRemote!==true)sess.send('new',{});
 }
-async function takeTurn(){
+async function takeTurn(forced){
   busy=true;ui();
+  const roll=forced||Math.floor(Math.random()*6)+1;
+  if(online&&sess&&!forced)sess.send('roll',{v:roll});
   const d=$('dice');d.classList.remove('rolling');void d.offsetWidth;d.classList.add('rolling');
   await sleep(380);
-  const roll=Math.floor(Math.random()*6)+1;
-  d.textContent=FACES[roll];rolls++;
-  const who=turn===0?'You':'Computer';
+  d.textContent=FACES[roll];rolls++;seq++;
+  const who=online?(turn===me?'You':'Friend'):(turn===0?'You':'Computer');
   if(pos[turn]+roll>100){msg(`${who} rolled ${roll} — need exact number for 100.`);ui();await sleep(700);}
   else{
     msg(`${who} rolled ${roll}.`);
@@ -186,18 +195,39 @@ async function takeTurn(){
   const extra=roll===6&&pos[turn]+0<100;
   if(!extra)turn=1-turn;else msg(`${who} rolled a 6 — roll again!`);
   busy=false;ui();
-  if(turn===1&&!over){await sleep(600);takeTurn();}
+  if(!online&&turn===1&&!over){await sleep(600);takeTurn();}
 }
-function humanRoll(){if(busy||over||turn!==0)return;takeTurn()}
+function humanRoll(){if(busy||over||turn!==me)return;takeTurn()}
 function finish(w){
   over=true;busy=false;ui();
-  const won=w===0;
-  $('winEmoji').textContent=won?'🏆':'🤖';
-  $('winTitle').textContent=won?'You win!':'Computer wins!';
+  const won=w===me;
+  if(online)games++;
+  $('winEmoji').textContent=won?'🏆':(online?'😅':'🤖');
+  $('winTitle').textContent=won?'You win!':(online?'Friend wins!':'Computer wins!');
   $('winText').textContent=won?`You reached 100 in ${rolls} total rolls.`:'Better luck next time!';
   setTimeout(()=>{$('win').style.display='flex'},500);
-  try{window.SJO.record(won?'win':'loss',won?Math.max(50,500-rolls*4):Math.floor(pos[0]*2),{rolls,you:pos[0],com:pos[1]})}catch(e){}
+  try{window.SJO.record(won?'win':'loss',won?Math.max(50,500-rolls*4):Math.floor(pos[me]*2),{rolls,you:pos[0],com:pos[1]})}catch(e){}
 }
+
+/* ---------- 2-player online (Supabase Realtime room) ---------- */
+function goOnline(code){
+  if(sess)return;
+  if(!window.SJOOnline){alert('Online module not loaded. Please reload the page.');return}
+  SJOOnline.start({game:'snake-ladder',title:'Snake & Ladder',joinCode:code,
+    onReady(s){sess=s;online=true;me=s.role;games=0;peerOff=false;$('onBtn').style.display='none';newGame(true)},
+    async onMessage(t,d){
+      if(t==='roll'){let n=0;while(busy&&n++<200)await sleep(50);const v=d&&d.v|0;if(over||busy||turn===me||v<1||v>6)return;await takeTurn(v)}
+      else if(t==='new'){$('win').style.display='none';newGame(true)}
+    },
+    onPeerLeft(){peerOff=true;msg('Friend disconnected — waiting for them to come back…')},
+    onPeerBack(){peerOff=false;msg('Friend is back.')},
+    getSnap:()=>({seq,pos,turn,rolls,over,games}),
+    getSeq:()=>seq,
+    applySnap(x){pos=x.pos.slice();turn=x.turn;rolls=x.rolls;over=!!x.over;seq=x.seq;games=x.games||0;busy=false;placeAll();ui()},
+    onClose(){sess=null;online=false;me=0;peerOff=false;$('onBtn').style.display='';newGame(true)}
+  });
+}
+window.sjoOnlineBoot=goOnline;
 newGame();
 </script>
 <script src="sjo-v8-offline.js"></script>

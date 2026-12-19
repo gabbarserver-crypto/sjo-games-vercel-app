@@ -1,0 +1,32 @@
+SJO GAMES - 2 PLAYER ONLINE UPDATE (Ludo, Tic-Tac-Toe, Snake & Ladder)
+
+What's new
+- Play with a friend on a different phone using a 5-letter room code (or a WhatsApp invite link).
+- Works through Supabase Realtime (Broadcast + Presence) on the existing SJO login/project.
+  No SQL, no tables, nothing to set up in Supabase.
+- Ludo: new "Online" button (Red = room creator, Yellow = friend).
+- Tic-Tac-Toe: new "Online" button next to Easy / Hard (X = creator, O = friend, starter alternates each round).
+- Snake & Ladder: new "Play with a friend online" button (Blue = creator, Red = friend).
+- Existing modes (2/4 players on one phone, vs Computer) are unchanged.
+- If a phone drops and comes back, the game state re-syncs automatically.
+
+Files (all inside public/games/)
+  sjo-online.js    NEW  shared lobby + realtime layer
+  ludo.html        changed
+  tic-tac-toe.html changed
+  snake-ladder.html changed
+  sw.js            changed (cache bumped to v17-online, sjo-online.js precached)
+
+Install
+1. Extract this ZIP into the project root (D:\projects\infinitygames), choose "Replace files".
+   Nothing else is touched (coloring-pages etc. stay as they are).
+2. npm run dev  -> test with two browser windows (one normal + one incognito, both logged in).
+3. git add . ; git commit -m "Add 2-player online mode" ; git push
+4. After deploy, reload the site twice once so the new service worker (v17) replaces the old cache.
+
+Also fixed
+- Ludo: tapping the only movable pawn right after rolling could move it twice.
+
+If the lobby says "Could not reach the game server":
+  Supabase Dashboard -> Realtime -> Settings -> make sure "Allow public access" is ON
+  (Broadcast/Presence here use public channels).

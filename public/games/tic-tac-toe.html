@@ -26,26 +26,53 @@ padding:9px 12px;background:#111827;color:#fff;font:700 13px system-ui;border-ra
 <header><div class="logo">🎮</div><div><h1>SJO Games</h1><div class="sub">Play offline • More games coming</div></div></header>
 <div class="tabs"><button onclick="location.href='index.html'">🧩 Sudoku</button><button class="active">❌⭕ Tic-Tac-Toe</button></div>
 <div class="card">
-<div class="score"><div class="stat"><b id="you">0</b><span>YOU</span></div><div class="stat"><b id="draw">0</b><span>DRAWS</span></div><div class="stat"><b id="cpu">0</b><span>COMPUTER</span></div></div>
+<div class="score"><div class="stat"><b id="you">0</b><span>YOU</span></div><div class="stat"><b id="draw">0</b><span>DRAWS</span></div><div class="stat"><b id="cpu">0</b><span id="cpuLbl">COMPUTER</span></div></div>
 <div id="ttt"></div><div class="turn" id="turn">Your turn — X</div>
-<div class="mode"><button id="easy" class="active" onclick="setMode('easy')">Easy</button><button id="hard" onclick="setMode('hard')">Hard</button></div>
+<div class="mode"><button id="easy" class="active" onclick="setMode('easy')">Easy</button><button id="hard" onclick="setMode('hard')">Hard</button><button id="online" onclick="goOnline()">🌐 Online</button></div>
 <button class="reset" onclick="newGame()">New Game</button>
 </div></div>
 <div class="overlay" id="win"><div class="modal"><div class="emoji" id="emoji">🏆</div><h2 id="title">You win!</h2><p id="result"></p><button onclick="document.getElementById('win').style.display='none';newGame()">Play Again</button></div></div>
 <script src="sjo-core.js"></script>
+<script src="sjo-online.js"></script>
 <script>
+let sess=null,myMark='X',seq=0,peerOff=false,lastMode='easy',on={you:0,cpu:0,draw:0};
+const me=()=>mode==='online'?myMark:'X';
 let b=Array(9).fill(''),gameOver=false,mode='easy',turn='X',you=+localStorage.getItem('ttt_you')||0,cpu=+localStorage.getItem('ttt_cpu')||0,draw=+localStorage.getItem('ttt_draw')||0;
 const wins=[[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
-function render(){let e=document.getElementById('ttt');e.innerHTML='';b.forEach((v,i)=>{let x=document.createElement('button');x.className='square '+(v?v.toLowerCase():'');x.textContent=v;x.disabled=!!v||gameOver||turn!=='X';x.onclick=()=>play(i);e.appendChild(x)});document.getElementById('turn').textContent=gameOver?'Game over':turn==='X'?'Your turn — X':'Computer is thinking…'}
+function render(){let e=document.getElementById('ttt');e.innerHTML='';b.forEach((v,i)=>{let x=document.createElement('button');x.className='square '+(v?v.toLowerCase():'');x.textContent=v;x.disabled=!!v||gameOver||turn!==me();x.onclick=()=>play(i);e.appendChild(x)});document.getElementById('turn').textContent=gameOver?'Game over':mode==='online'?(peerOff?'Friend disconnected — waiting…':turn===myMark?'Your turn — '+myMark:'Friend is playing…'):turn==='X'?'Your turn — X':'Computer is thinking…'}
 function winner(a=b){for(let w of wins)if(a[w[0]]&&a[w[0]]===a[w[1]]&&a[w[1]]===a[w[2]])return a[w[0]];return a.every(Boolean)?'draw':null}
-function play(i){if(turn!=='X'||b[i]||gameOver)return;b[i]='X';let r=winner();if(r)return finish(r);turn='O';render();setTimeout(cpuMove,mode==='hard'?180:280)}
+function applyMove(i,mark){b[i]=mark;seq++;const r=winner();if(r)return finish(r);turn=mark==='X'?'O':'X';render()}
+function play(i){if(mode==='online'){if(!sess||gameOver||b[i]||turn!==myMark)return;sess.send('move',{i});applyMove(i,myMark);return}if(turn!=='X'||b[i]||gameOver)return;b[i]='X';let r=winner();if(r)return finish(r);turn='O';render();setTimeout(cpuMove,mode==='hard'?180:280)}
 function cpuMove(){if(gameOver)return;let moves=b.map((v,i)=>v?null:i).filter(x=>x!==null),pick;if(mode==='hard')pick=bestMove();else pick=moves[Math.floor(Math.random()*moves.length)];b[pick]='O';let r=winner();if(r)return finish(r);turn='X';render()}
 function bestMove(){let best=-Infinity,move;for(let i=0;i<9;i++)if(!b[i]){b[i]='O';let s=minimax(false);b[i]='';if(s>best){best=s;move=i}}return move}
 function minimax(maximizing){let r=winner();if(r==='O')return 10;if(r==='X')return -10;if(r==='draw')return 0;let best=maximizing?-Infinity:Infinity;for(let i=0;i<9;i++)if(!b[i]){b[i]=maximizing?'O':'X';let s=minimax(!maximizing);b[i]='';best=maximizing?Math.max(best,s):Math.min(best,s)}return best}
-function finish(r){gameOver=true;window.SJO.record(r==='X'?'win':r==='O'?'loss':'draw',r==='X'?100:r==='O'?0:50,{mode});window.SJOGamesV9&&window.SJOGamesV9.record('Tic-Tac-Toe',r==='X'?'win':r==='O'?'loss':'draw',r==='X'?100:r==='O'?0:50);if(r==='X'){you++;save();title.textContent='You win!';emoji.textContent='🏆';result.textContent='Great move. Keep going!'}else if(r==='O'){cpu++;save();title.textContent='Computer wins';emoji.textContent='🤖';result.textContent='Try again — you can beat it.'}else{draw++;save();title.textContent='It’s a draw';emoji.textContent='🤝';result.textContent='No winner this round.'}render();let wl=wins.find(w=>b[w[0]]&&b[w[0]]===b[w[1]]&&b[w[1]]===b[w[2]]);if(wl){const sq=document.querySelectorAll('.square');wl.forEach(i=>sq[i].classList.add('winline'));setTimeout(()=>document.getElementById('win').style.display='flex',750)}else document.getElementById('win').style.display='flex'}
-function save(){localStorage.setItem('ttt_you',you);localStorage.setItem('ttt_cpu',cpu);localStorage.setItem('ttt_draw',draw);document.getElementById('you').textContent=you;document.getElementById('cpu').textContent=cpu;document.getElementById('draw').textContent=draw}
-function newGame(){b=Array(9).fill('');gameOver=false;turn='X';render()}
-function setMode(m){mode=m;document.querySelectorAll('.mode button').forEach(x=>x.classList.remove('active'));document.getElementById(m).classList.add('active');newGame()}
+function finish(r){gameOver=true;const H=me(),won=r===H,lost=r!=='draw'&&!won,res=won?'win':lost?'loss':'draw',sc=won?100:lost?0:50,onl=mode==='online';window.SJO.record(res,sc,{mode});window.SJOGamesV9&&window.SJOGamesV9.record('Tic-Tac-Toe',res,sc);if(won){onl?on.you++:you++;onl?showScores():save();title.textContent='You win!';emoji.textContent='🏆';result.textContent=onl?'Nicely played!':'Great move. Keep going!'}else if(lost){onl?on.cpu++:cpu++;onl?showScores():save();title.textContent=onl?'Friend wins':'Computer wins';emoji.textContent=onl?'😅':'🤖';result.textContent=onl?'Good game — rematch?':'Try again — you can beat it.'}else{onl?on.draw++:draw++;onl?showScores():save();title.textContent='It’s a draw';emoji.textContent='🤝';result.textContent='No winner this round.'}render();let wl=wins.find(w=>b[w[0]]&&b[w[0]]===b[w[1]]&&b[w[1]]===b[w[2]]);if(wl){const sq=document.querySelectorAll('.square');wl.forEach(i=>sq[i].classList.add('winline'));setTimeout(()=>document.getElementById('win').style.display='flex',750)}else document.getElementById('win').style.display='flex'}
+function save(){localStorage.setItem('ttt_you',you);localStorage.setItem('ttt_cpu',cpu);localStorage.setItem('ttt_draw',draw);showScores()}
+function showScores(){const o=mode==='online';document.getElementById('you').textContent=o?on.you:you;document.getElementById('cpu').textContent=o?on.cpu:cpu;document.getElementById('draw').textContent=o?on.draw:draw;document.getElementById('cpuLbl').textContent=o?'FRIEND':'COMPUTER'}
+function newGame(fromRemote){b=Array(9).fill('');gameOver=false;seq=0;turn=mode==='online'?((on.you+on.cpu+on.draw)%2===0?'X':'O'):'X';render();if(mode==='online'&&sess&&fromRemote!==true)sess.send('new',{})}
+function setMode(m){if(sess){sess=null;SJOOnline.leave(true)}mode=m;lastMode=m;peerOff=false;document.querySelectorAll('.mode button').forEach(x=>x.classList.remove('active'));document.getElementById(m).classList.add('active');showScores();newGame()}
+
+/* ---------- 2-player online (Supabase Realtime room) ---------- */
+function goOnline(code){
+ if(sess)return;
+ if(!window.SJOOnline){alert('Online module not loaded. Please reload the page.');return}
+ SJOOnline.start({game:'tic-tac-toe',title:'Tic-Tac-Toe',joinCode:code,
+  onReady(s){sess=s;mode='online';myMark=s.role===0?'X':'O';on={you:0,cpu:0,draw:0};peerOff=false;
+   document.querySelectorAll('.mode button').forEach(x=>x.classList.remove('active'));document.getElementById('online').classList.add('active');
+   document.getElementById('win').style.display='none';showScores();newGame(true)},
+  onMessage(t,d){
+   if(t==='move'){const i=d&&d.i,opp=myMark==='X'?'O':'X';if(!(i>=0&&i<9)||gameOver||b[i]||turn!==opp)return;applyMove(i,opp)}
+   else if(t==='new'){document.getElementById('win').style.display='none';newGame(true)}
+  },
+  onPeerLeft(){peerOff=true;render()},
+  onPeerBack(){peerOff=false;render()},
+  getSnap:()=>({seq,b,turn,gameOver}),
+  getSeq:()=>seq,
+  applySnap(x){b=x.b.slice();turn=x.turn;gameOver=!!x.gameOver;seq=x.seq;render()},
+  onClose(){sess=null;peerOff=false;setMode(lastMode)}
+ });
+}
+window.sjoOnlineBoot=goOnline;
 save();newGame();
 </script><script src="sjo-v8-offline.js"></script>
 <script src="sjo-v9-advanced-offline.js"></script>
